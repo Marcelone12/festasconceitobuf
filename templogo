@@ -1,0 +1,225 @@
+#!/usr/bin/env bash
+# github-logo-and-template-scripts.sh
+# Conteúdo: 1) generate-logo.sh - converte SVGs em PNGs e cria variações (light/dark)
+#          2) .github/workflows/logo-build.yml - workflow GitHub Actions para gerar os logos automaticamente
+#          3) create-template.sh - scaffolding de template simples de site (HTML/CSS) pronto para GitHub Pages
+#          4) .github/workflows/pages-deploy.yml - workflow para construir e publicar template no GitHub Pages
+# Use: salve cada seção em arquivos separados (o script abaixo já pode criar os arquivos a partir dos here-docs)
+
+set -euo pipefail
+
+# --------------------------------------------------
+# 1) generate-logo.sh
+# Cria PNGs a partir de SVGs presentes em ./logos/ e os salva em ./dist/
+# Requer: imagemagick (convert) ou inkscape (preferido)
+cat > generate-logo.sh <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Diretórios
+SRC_DIR="logos"
+OUT_DIR="dist"
+mkdir -p "$OUT_DIR"
+
+# Opções de export (larguras em px)
+SIZES=(64 128 256 512)
+
+# Função para converter usando inkscape se disponível, senão imagemagick
+convert_svg() {
+  local src="$1"
+  local out="$2"
+  local size="$3"
+
+  if command -v inkscape >/dev/null 2>&1; then
+    # inkscape CLI (>=1.0) utiliza --export-type e --export-width
+    inkscape "$src" --export-type=png --export-width="$size" --export-filename="$out"
+  elif command -v convert >/dev/null 2>&1; then
+    # fallback para ImageMagick
+    convert -background none -resize "${size}x${size}" "$src" "$out"
+  else
+    echo "Erro: nem inkscape nem imagemagick (convert) encontrados. Instale um deles." >&2
+    return 1
+  fi
+}
+
+# Processa cada SVG no SRC_DIR
+for svg in "$SRC_DIR"/*.svg; do
+  [ -e "$svg" ] || continue
+  name=$(basename "$svg" .svg)
+  for s in "${SIZES[@]}"; do
+    out="$OUT_DIR/${name}-${s}w.png"
+    echo "Gerando $out a partir de $svg (width=${s})"
+    convert_svg "$svg" "$out" "$s"
+  done
+  # Exemplo: gerar versão escura/clear usando ImageMagick (se disponível)
+  if command -v convert >/dev/null 2>&1; then
+    convert "$OUT_DIR/${name}-256w.png" -alpha set -channel A -evaluate multiply 0.9 +channel "$OUT_DIR/${name}-256w-dark.png" || true
+  fi
+done
+
+echo "Logos gerados em: $OUT_DIR"
+EOF
+
+chmod +x generate-logo.sh
+
+# --------------------------------------------------
+# 2) GitHub Actions workflow para gerar logos automaticamente
+cat > .github-workflows-logo-build.yml <<'EOF'
+name: Build Logos
+
+on:
+  push:
+    paths:
+      - 'logos/**'
+      - '.github/workflows/logo-build.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y inkscape imagemagick
+
+      - name: Run logo generator
+        run: |
+          bash ./generate-logo.sh
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: logos-dist
+          path: dist/
+EOF
+
+# --------------------------------------------------
+# 3) create-template.sh
+# Scaffolding simples: cria index.html, styles.css e assets/ - pronto para GitHub Pages
+cat > create-template.sh <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+OUT_DIR="site-template"
+mkdir -p "$OUT_DIR/assets"
+
+# index.html
+cat > "$OUT_DIR/index.html" <<'HTML'
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Meu Template</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container">
+        <h1>Título do Projeto</h1>
+        <p class="tagline">Um template simples pronto para GitHub Pages</p>
+      </div>
+    </header>
+
+    <main class="container">
+      <section>
+        <h2>Sobre</h2>
+        <p>Este é um template leve: HTML + CSS puro para começar rapidamente.</p>
+      </section>
+
+      <section>
+        <h2>Logo</h2>
+        <img src="/assets/logo-256w.png" alt="Logo do Projeto" width="256" height="256">
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">© $(date +%Y) - Seu Nome</div>
+    </footer>
+  </body>
+</html>
+HTML
+
+# styles.css
+cat > "$OUT_DIR/styles.css" <<'CSS'
+:root{--gap:1rem;--container-width:900px}
+*{box-sizing:border-box}
+body{font-family:system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial;line-height:1.5;margin:0;color:#111}
+.container{max-width:var(--container-width);margin:0 auto;padding:1rem}
+.site-header{background:#f8f8f8;padding:1rem 0;border-bottom:1px solid #eee}
+.site-header h1{margin:0}
+.tagline{color:#666;margin-top:0.25rem}
+section{padding:var(--gap) 0}
+.site-footer{border-top:1px solid #eee;padding:1rem 0;text-align:center;color:#666}
+CSS
+
+# placeholder asset
+cat > "$OUT_DIR/assets/README.txt" <<'TXT'
+Coloque aqui suas imagens (por exemplo logo-256w.png gerado pelo generate-logo.sh)
+TXT
+
+echo "Template criado em: $OUT_DIR"
+EOF
+
+chmod +x create-template.sh
+
+# --------------------------------------------------
+# 4) Workflow para publicar no GitHub Pages (build simples: usa gh-pages branch)
+cat > .github-workflows-pages-deploy.yml <<'EOF'
+name: Deploy Pages
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Build site (generate if needed)
+        run: |
+          bash ./create-template.sh || true
+
+      - name: Deploy to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v3
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./site-template
+EOF
+
+# --------------------------------------------------
+# Mensagem final
+cat > README-scripts.md <<'MD'
+# Scripts GitHub: Logo + Template
+
+Arquivos criados pelo script único:
+
+- generate-logo.sh -> converte SVGs (./logos/*.svg) em PNGs em ./dist/
+- .github-workflows-logo-build.yml -> workflow que roda ao alterar a pasta logos/
+- create-template.sh -> scaffolding para site simples (site-template/)
+- .github-workflows-pages-deploy.yml -> workflow para publicar site-template/ no GitHub Pages
+
+Como usar:
+1. Coloque seus SVGs em ./logos/
+2. Rode `bash generate-logo.sh` localmente para testar
+3. Commit e push: o workflow Build Logos fará a geração na nuvem e salvará como artifact
+4. Rode `bash create-template.sh` para gerar o template localmente
+5. Configure branch `main` e o workflow de Deploy publica site-template/ no GitHub Pages
+
+Adapte conforme necessário. Se quiser, eu posso:
+- Gerar um README pronto para o seu repositório
+- Criar variações (favicon, manifest, minificação)
+- Converter para um workflow que commita os arquivos dist/ direto no branch gh-pages
+
+MD
+
+echo "Todos os arquivos de exemplo foram criados no diretório atual."
